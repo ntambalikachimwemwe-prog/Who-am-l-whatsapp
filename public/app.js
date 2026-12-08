@@ -24,7 +24,7 @@ function showModal(){
  overlay.classList.remove("hidden");
  overlay.style.cssText="position:fixed!important;inset:0!important;z-index:99999!important;display:flex!important;align-items:center!important;justify-content:center!important;padding:12px!important;background:rgba(12,29,23,.72)!important;overflow-y:auto!important;";
  box.style.cssText="display:block!important;visibility:visible!important;opacity:1!important;position:relative!important;background:#fff!important;color:#1c2b27!important;width:min(620px,100%)!important;max-height:calc(100dvh - 24px)!important;overflow-y:auto!important;border-radius:16px!important;padding:20px!important;box-shadow:0 18px 60px rgba(0,0,0,.35)!important;";
- form.style.cssText="display:grid!important;grid-template-columns:1fr 1fr!important;gap:0 13px!important;";
+ form.style.cssText="display:grid!important;grid-template-columns:"+(window.matchMedia("(max-width:520px)").matches?"1fr":"1fr 1fr")+"!important;gap:0 13px!important;";
  document.body.style.overflow="hidden";
  const first=form.querySelector("input,select,textarea");if(first){setTimeout(()=>first.focus({preventScroll:true}),30)}
 }
