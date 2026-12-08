@@ -1,18 +1,1 @@
-{
-  "name": "social-hub",
-  "version": "1.0.0",
-  "private": true,
-  "description": "Mobile-friendly social network with posts, comments, replies and private messaging",
-  "main": "server.js",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "dependencies": {
-    "express": "^4.21.2",
-    "socket.io": "^4.8.1",
-    "multer": "^2.0.2"
-  }
-}
+{"name":"family-business-os","version":"1.0.0","private":true,"description":"Family Business Management and Accountability System","main":"server.js","scripts":{"start":"node server.js"},"engines":{"node":">=18"},"dependencies":{"express":"^4.21.2"}}
