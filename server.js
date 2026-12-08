@@ -1,9 +1,25 @@
 const express=require("express"),fs=require("fs"),path=require("path"),crypto=require("crypto");
 const app=express();app.use(express.json({limit:"2mb"}));app.use(express.static(path.join(__dirname,"public")));
-const DB=process.env.DATA_FILE||path.join(__dirname,"data.json");
+const {Pool}=require("pg");
+const SCHEMA="family_business_os";
 const blank=()=>({users:[],people:[],departments:[],tasks:[],transactions:[],farms:[],mills:[],shops:[],vehicles:[],properties:[],approvals:[],stock:[],suppliers:[],meetings:[],settings:{businessName:"Family Business Group",currency:"MWK"},audit:[]});
-let db;try{db=JSON.parse(fs.readFileSync(DB,"utf8"))}catch{db=blank()}
-function save(){fs.writeFileSync(DB,JSON.stringify(db,null,2))}
+let db=blank(), pool=null, dbWrite=Promise.resolve();
+function save(){
+ if(!pool) return;
+ const snapshot=JSON.stringify(db);
+ dbWrite=dbWrite.then(()=>pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload,updated_at) VALUES (1,$1::jsonb,NOW()) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload,updated_at=NOW()`,[snapshot]));
+}
+async function initDatabase(){
+ if(!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required. Add the Render PostgreSQL Internal URL to this service's environment variables.");
+ pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==="true"?{rejectUnauthorized:false}:undefined,max:5,idleTimeoutMillis:30000,connectionTimeoutMillis:10000});
+ await pool.query("SELECT 1");
+ await pool.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
+ await pool.query(`CREATE TABLE IF NOT EXISTS ${SCHEMA}.app_state (id integer PRIMARY KEY CHECK (id=1), payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT NOW())`);
+ const result=await pool.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
+ if(result.rows.length) db=result.rows[0].payload;
+ else await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(blank())]);
+ console.log("PostgreSQL connected; dedicated schema ready.");
+}
 const id=()=>crypto.randomBytes(12).toString("hex"),hash=(p,s)=>crypto.scryptSync(String(p),s,64).toString("hex");
 const safe=u=>({id:u.id,name:u.name,username:u.username,role:u.role,department:u.department,active:u.active});
 const sessions=new Map();
@@ -31,4 +47,4 @@ app.get("/api/export",auth,(q,r)=>{r.setHeader("Content-Disposition","attachment
 app.post("/api/import",auth,admin,(q,r)=>{if(!q.body||!Array.isArray(q.body.people)||!q.body.settings)return r.status(400).json({error:"Invalid backup file."});const users=db.users;db={...blank(),...q.body,users};audit(q.user.id,"import","backup","main");r.json({ok:true})});
 app.get("/api/audit",auth,admin,(q,r)=>r.json({audit:db.audit.slice(0,500)}));
 app.get("*",(q,r)=>r.sendFile(path.join(__dirname,"public","index.html")));
-app.listen(process.env.PORT||10000,"0.0.0.0",()=>console.log("Family Business OS running"));
+initDatabase().then(()=>{app.listen(process.env.PORT||10000,"0.0.0.0",()=>console.log("Family Business OS running"));}).catch(err=>{console.error("Database startup failed:",err.message);process.exit(1)});
