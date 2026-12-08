@@ -1,20 +1,13 @@
-# Social Hub
+# Family Business OS
 
-A mobile-friendly social networking starter built with Node.js, Express and Socket.IO.
-
-## Features
-- Phone number + PIN account registration and sign-in
-- User profiles and phone-number member lookup
-- Community feed with posts, likes, comments and replies
-- Private one-to-one inbox and live message notifications
-- Responsive layout for mobile and desktop
+Responsive family business management MVP for people, duties, payroll records, finance, approvals, farms, mills, shops, vehicles, rental properties, inventory, suppliers, meetings, reports and audit trail.
 
 ## Run locally
-```bash
-npm install
-npm start
-```
-Open http://localhost:10000.
+Node.js 18+, then run npm install and npm start. Open http://localhost:10000.
 
-## Important deployment note
-This starter currently keeps accounts, posts and messages in server memory. Data is lost when the server restarts or redeploys, and phone numbers are not verified by SMS. Before public production use, connect persistent PostgreSQL storage, add verified phone authentication, rate limiting, moderation/reporting and privacy controls. Do not use real sensitive conversations until those protections are implemented.
+On first launch, create the owner account with a strong password of at least 10 characters. The owner can create additional user logins and register family members and staff.
+
+## Important hosting limitation
+This initial hosted MVP stores records in a JSON file on the web service filesystem. Render web-service filesystems are ephemeral unless a persistent disk is configured. Do not enter confidential or financially critical live records until persistent storage, automated backups, access-control hardening, TLS, security review and a managed database are configured. Export backups regularly during the pilot.
+
+This operational starter is not a substitute for audited accounts, employment contracts, legal advice or statutory payroll compliance.
