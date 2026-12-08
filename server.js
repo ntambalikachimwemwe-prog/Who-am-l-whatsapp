@@ -9,6 +9,17 @@ function save(){
  const snapshot=JSON.stringify(db);
  dbWrite=dbWrite.then(()=>pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload,updated_at) VALUES (1,$1::jsonb,NOW()) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload,updated_at=NOW()`,[snapshot]));
 }
+app.use((req,res,next)=>{
+ const sendJson=res.json.bind(res);
+ res.json=(body)=>{
+  dbWrite.then(()=>sendJson(body)).catch(err=>{
+   console.error("Database write failed:",err.message);
+   if(!res.headersSent) res.status(500).end("Database write failed. Please retry.");
+  });
+  return res;
+ };
+ next();
+});
 async function initDatabase(){
  if(!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required. Add the Render PostgreSQL Internal URL to this service's environment variables.");
  pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==="true"?{rejectUnauthorized:false}:undefined,max:5,idleTimeoutMillis:30000,connectionTimeoutMillis:10000});
