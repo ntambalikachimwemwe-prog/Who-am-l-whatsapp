@@ -17,7 +17,7 @@ app.post("/api/setup",(q,r)=>{if(db.users.length)return r.status(409).json({erro
 app.post("/api/login",(q,r)=>{const u=db.users.find(x=>x.username===String(q.body.username||"").toLowerCase()&&x.active);if(!u||hash(q.body.password||"",u.salt)!==u.passwordHash)return r.status(401).json({error:"Incorrect username or password."});const token=id();sessions.set(token,u.id);r.json({token,user:safe(u)})});
 app.post("/api/logout",auth,(q,r)=>{sessions.forEach((v,k)=>{if(v===q.user.id)sessions.delete(k)});r.json({ok:true})});
 app.get("/api/me",auth,(q,r)=>r.json({user:safe(q.user)}));
-app.get("/api/data",auth,(q,r)=>{const {users,...data}=db;r.json({...data,users:users.map(safe),me:safe(q.user)})});
+app.get("/api/data",auth,(q,r)=>{const {users,...raw}=db;const data={...raw};if(!["owner","admin","chairman","manager"].includes(q.user.role)){data.transactions=[];data.approvals=[];data.audit=[];data.people=data.people.filter(p=>p.userId===q.user.id||String(p.name||"").toLowerCase()===q.user.name.toLowerCase()).map(p=>({...p,salary:p.salary}));data.suppliers=[];data.stock=[];}r.json({...data,users:users.map(safe),me:safe(q.user)})});
 app.patch("/api/settings",auth,admin,(q,r)=>{db.settings={...db.settings,...q.body};audit(q.user.id,"update","settings","main");r.json(db.settings)});
 const collections=["people","departments","tasks","transactions","farms","mills","shops","vehicles","properties","approvals","stock","suppliers","meetings"];
 collections.forEach(c=>{
