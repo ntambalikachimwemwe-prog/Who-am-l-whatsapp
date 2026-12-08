@@ -21,7 +21,7 @@ app.use((req,res,next)=>{
  next();
 });
 async function initDatabase(){
- if(!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required. Add the Render PostgreSQL Internal URL to this service's environment variables.");
+ if(!process.env.DATABASE_URL){console.warn("DATABASE_URL missing: temporary in-memory test mode; records will not survive restarts.");return;}
  pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==="true"?{rejectUnauthorized:false}:undefined,max:5,idleTimeoutMillis:30000,connectionTimeoutMillis:10000});
  await pool.query("SELECT 1");
  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
