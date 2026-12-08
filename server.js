@@ -1,5 +1,5 @@
-const express=require("express"),fs=require("fs"),path=require("path"),crypto=require("crypto");
-const app=express();app.use(express.json({limit:"2mb"}));app.use(express.static(path.join(__dirname,"public")));
+const express=require("express"),fs=require("fs"),path=require("path"),crypto=require("crypto"),http=require("http");
+const app=express();const server=http.createServer(app);const {Server}=require("socket.io");const io=new Server(server,{cors:{origin:true,credentials:true},maxHttpBufferSize:1e6});app.use(express.json({limit:"2mb"}));app.use(express.static(path.join(__dirname,"public")));
 const {Pool}=require("pg");
 const SCHEMA="family_business_os";
 const blank=()=>({users:[],people:[],departments:[],tasks:[],transactions:[],farms:[],mills:[],shops:[],vehicles:[],properties:[],approvals:[],stock:[],suppliers:[],meetings:[],settings:{businessName:"Family Business Group",currency:"MWK"},audit:[]});
@@ -26,6 +26,7 @@ async function initDatabase(){
  await pool.query("SELECT 1");
  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
  await pool.query(`CREATE TABLE IF NOT EXISTS ${SCHEMA}.app_state (id integer PRIMARY KEY CHECK (id=1), payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT NOW())`);
+ await pool.query(`CREATE TABLE IF NOT EXISTS ${SCHEMA}.messages (id bigserial PRIMARY KEY, sender_id text NOT NULL, recipient_id text, room text NOT NULL DEFAULT 'family', body text NOT NULL, created_at timestamptz NOT NULL DEFAULT NOW())`);
  const result=await pool.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
  if(result.rows.length) db=result.rows[0].payload;
  else await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(blank())]);
@@ -34,6 +35,17 @@ async function initDatabase(){
 const id=()=>crypto.randomBytes(12).toString("hex"),hash=(p,s)=>crypto.scryptSync(String(p),s,64).toString("hex");
 const safe=u=>({id:u.id,name:u.name,username:u.username,role:u.role,department:u.department,active:u.active});
 const sessions=new Map();
+const onlineUsers=new Map();
+const messageMemory=[];
+io.use((socket,next)=>{const token=String(socket.handshake.auth?.token||"");const uid=sessions.get(token);const user=db.users.find(u=>u.id===uid);if(!user)return next(new Error("Authentication required"));socket.user=safe(user);next()});
+io.on("connection",socket=>{
+ const u=socket.user;socket.join("user:"+u.id);socket.join("family");onlineUsers.set(u.id,{id:u.id,name:u.name,role:u.role,department:u.department,lastSeen:new Date().toISOString()});
+ const publish=()=>io.emit("presence:update",Array.from(onlineUsers.values()));publish();socket.emit("presence:list",Array.from(onlineUsers.values()));
+ socket.on("chat:send",async payload=>{const body=String(payload?.body||"").trim().slice(0,4000);if(!body)return;const recipientId=payload?.recipientId?String(payload.recipientId):null;const room=recipientId?"direct:"+[u.id,recipientId].sort().join(":"):"family";const msg={senderId:u.id,senderName:u.name,recipientId,room,body,createdAt:new Date().toISOString()};try{if(pool){const q=await pool.query("INSERT INTO "+SCHEMA+".messages(sender_id,recipient_id,room,body) VALUES($1,$2,$3,$4) RETURNING id,created_at",[u.id,recipientId,room,body]);msg.id=q.rows[0].id;msg.createdAt=q.rows[0].created_at.toISOString()}else{msg.id=Date.now()+Math.random();messageMemory.push(msg);if(messageMemory.length>500)messageMemory.shift()}if(recipientId){io.to("user:"+u.id).to("user:"+recipientId).emit("chat:message",msg)}else io.to("family").emit("chat:message",msg)}catch(e){socket.emit("chat:error",{message:"Message could not be saved. Try again."})}});
+ socket.on("call:signal",payload=>{const to=String(payload?.to||"");if(to&&to!==u.id)io.to("user:"+to).emit("call:signal",{from:u.id,fromName:u.name,signal:payload.signal,kind:payload.kind||"voice"})});
+ socket.on("disconnect",()=>{onlineUsers.delete(u.id);publish()});
+});
+app.get("/api/communications/messages",auth,async(q,r)=>{try{if(pool){const result=await pool.query("SELECT id,sender_id,recipient_id,room,body,created_at FROM "+SCHEMA+".messages WHERE room='family' OR sender_id=$1 OR recipient_id=$1 ORDER BY created_at DESC LIMIT 100",[q.user.id]);return r.json({messages:result.rows.reverse().map(m=>({id:m.id,senderId:m.sender_id,recipientId:m.recipient_id,room:m.room,body:m.body,createdAt:m.created_at}))})}r.json({messages:messageMemory.filter(m=>m.room==="family"||m.senderId===q.user.id||m.recipientId===q.user.id).slice(-100)})}catch(e){r.status(500).json({error:"Unable to load messages."})}});
 function audit(actor,action,entity,entityId,details={}){db.audit.unshift({id:id(),actor,action,entity,entityId,details,at:new Date().toISOString()});db.audit=db.audit.slice(0,5000);save()}
 function auth(req,res,next){const token=(req.headers.authorization||"").replace(/^Bearer\s+/i,""),s=sessions.get(token);if(!s)return res.status(401).json({error:"Please sign in."});req.user=db.users.find(u=>u.id===s);if(!req.user)return res.status(401).json({error:"Session expired."});next()}
 function admin(req,res,next){if(!["owner","admin","chairman"].includes(req.user.role))return res.status(403).json({error:"Administrator permission required."});next()}
@@ -58,4 +70,4 @@ app.get("/api/export",auth,(q,r)=>{r.setHeader("Content-Disposition","attachment
 app.post("/api/import",auth,admin,(q,r)=>{if(!q.body||!Array.isArray(q.body.people)||!q.body.settings)return r.status(400).json({error:"Invalid backup file."});const users=db.users;db={...blank(),...q.body,users};audit(q.user.id,"import","backup","main");r.json({ok:true})});
 app.get("/api/audit",auth,admin,(q,r)=>r.json({audit:db.audit.slice(0,500)}));
 app.get("*",(q,r)=>r.sendFile(path.join(__dirname,"public","index.html")));
-initDatabase().then(()=>{app.listen(process.env.PORT||10000,"0.0.0.0",()=>console.log("Family Business OS running"));}).catch(err=>{console.error("Database startup failed:",err.message);process.exit(1)});
+initDatabase().then(()=>{server.listen(process.env.PORT||10000,"0.0.0.0",()=>console.log("Family Business OS running with live presence and calling"));}).catch(err=>{console.error("Database startup failed:",err.message);process.exit(1)});
