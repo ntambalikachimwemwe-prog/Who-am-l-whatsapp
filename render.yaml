@@ -1,0 +1,27 @@
+# Family Business OS infrastructure
+# Adopts the existing Render web service and existing free Postgres database.
+# No database is created or replaced by this Blueprint.
+
+services:
+  - type: web
+    name: family-business-os
+    runtime: node
+    region: frankfurt
+    plan: free
+    branch: family-business-os
+    buildCommand: npm install
+    startCommand: npm start
+    autoDeployTrigger: commit
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sorting-battle-temp
+          property: connectionString
+
+databases:
+  - name: sorting-battle-temp
+    postgresMajorVersion: '18'
+    region: frankfurt
+    plan: free
+    databaseName: sorting_battle_temp
+    user: sorting_battle_temp_user
