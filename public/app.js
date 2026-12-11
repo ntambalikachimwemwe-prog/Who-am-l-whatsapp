@@ -6,9 +6,23 @@ async function api(url,opt={}){const r=await fetch("/api"+url,{...opt,headers:{A
 async function init(){if(!token){const s=await fetch("/api/status").then(r=>r.json());$("setup").classList.toggle("hidden",!s.setup);$("login").classList.toggle("hidden",s.setup);$("showRegister").classList.toggle("hidden",s.setup);return}try{await refresh();$("auth").classList.add("hidden");$("app").classList.remove("hidden");$("who").textContent=data.me.name+" · "+data.me.role;nav();render()}catch(e){localStorage.removeItem("fbos_token");token=null;init()}}
 $("setupForm").onsubmit=async e=>{e.preventDefault();const b=Object.fromEntries(new FormData(e.target));try{const d=await api("/setup",{method:"POST",body:JSON.stringify(b)});token=d.token;localStorage.setItem("fbos_token",token);init()}catch(x){$("authError").textContent=x.message}};
 $("showRegister").onclick=()=>{$("login").classList.add("hidden");$("setup").classList.add("hidden");$("register").classList.remove("hidden");$("authError").textContent=""};$("showLogin").onclick=()=>{$("register").classList.add("hidden");$("login").classList.remove("hidden")};$("registerForm").onsubmit=async e=>{e.preventDefault();try{const d=await api("/register",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});token=d.token;localStorage.setItem("fbos_token",token);init()}catch(x){$("authError").textContent=x.message}};$("loginForm").onsubmit=async e=>{e.preventDefault();try{const d=await api("/login",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});token=d.token;localStorage.setItem("fbos_token",token);init()}catch(x){$("authError").textContent=x.message}};
+$("menuToggle").onclick=()=>$("app").classList.toggle("menu-open");$("noticeButton").onclick=()=>{page="dashboard";nav();render();$("app").classList.remove("menu-open")};$("quickButton").onclick=()=>{page="mywork";nav();render();$("app").classList.remove("menu-open")};
 $("logout").onclick=async()=>{try{await api("/logout",{method:"POST"})}catch{}localStorage.removeItem("fbos_token");location.reload()};
 async function refresh(){data=await api("/data")}
-function nav(){$("nav").innerHTML=sections.map(([k,n])=>'<button data-page="'+k+'" class="'+(page===k?"active":"")+'">'+n+'</button>').join("");$("nav").querySelectorAll("button").forEach(b=>b.onclick=()=>{page=b.dataset.page;nav();render()})}
+function nav(){
+ const groups=[
+  ["HOME",["dashboard"]],
+  ["ORGANISATION",["mywork","people","departments"]],
+  ["OPERATIONS",["tasks","farms","mills","shops","vehicles","properties","stock","suppliers"]],
+  ["FINANCE",["transactions","approvals"]],
+  ["GOVERNANCE & RECORDS",["meetings","reports","settings"]]
+ ];
+ const labels=Object.fromEntries(sections);
+ const icons={dashboard:"⌂",mywork:"♙",people:"♟",departments:"▤",tasks:"✓",transactions:"▣",approvals:"✎",farms:"♧",mills:"⚙",shops:"▦",vehicles:"▰",properties:"⌂",stock:"▤",suppliers:"♧",meetings:"▣",reports:"▥",settings:"⚙"};
+ $("nav").innerHTML=groups.map(([heading,keys])=>'<div class="nav-group">'+heading+'</div>'+keys.map(k=>'<button data-page="'+k+'" class="'+(page===k?"active":"")+'"><span class="nav-icon">'+icons[k]+'</span><span>'+labels[k]+'</span></button>').join("")).join("");
+ $("nav").querySelectorAll("button[data-page]").forEach(b=>b.onclick=()=>{page=b.dataset.page;nav();render();$("app").classList.remove("menu-open")});
+}
+
 function sum(arr,key){return (arr||[]).reduce((a,x)=>a+Number(x[key]||0),0)}
 function title(t,sub,action){return '<div class="pagehead"><div><h1>'+t+'</h1><p>'+sub+'</p></div>'+(action||"")+'</div>'}
 function table(rows,cols){if(!rows.length)return '<div class="empty">No records yet. Add your first record to get started.</div>';return '<div class="tablewrap"><table><thead><tr>'+cols.map(c=>'<th>'+c[1]+'</th>').join("")+'<th>Actions</th></tr></thead><tbody>'+rows.map(x=>'<tr>'+cols.map(c=>'<td>'+esc(c[2]?money(x[c[0]]):x[c[0]]||"—")+'</td>').join("")+'<td><div class="actions"><button class="light" data-edit="'+x.id+'">Edit</button><button class="light" data-delete="'+x.id+'">Delete</button></div></td></tr>').join("")+'</tbody></table></div>'}
