@@ -77,8 +77,9 @@ app.get("/api/data",auth,(q,r)=>{const {users,...raw}=db;const data={...raw};dat
 app.patch("/api/settings",auth,admin,(q,r)=>{db.settings={...db.settings,...q.body};audit(q.user.id,"update","settings","main");r.json(db.settings)});
 app.post("/api/mills/:id/records",auth,(q,r)=>{const mill=db.mills.find(x=>x.id===q.params.id);if(!mill)return r.status(404).json({error:"Maize mill not found."});const sales=Number(q.body.sales||0),expenses=Number(q.body.expenses||0);if(!Number.isFinite(sales)||!Number.isFinite(expenses)||sales<0||expenses<0||(!sales&&!expenses))return r.status(400).json({error:"Enter a sales or expense amount greater than zero."});const record={id:id(),date:new Date().toISOString().slice(0,10),recordedAt:new Date().toISOString(),sales,expenses,note:String(q.body.note||"").slice(0,500),recordedBy:q.user.name,createdBy:q.user.id};mill.records=Array.isArray(mill.records)?mill.records:[];mill.records.unshift(record);mill.updatedAt=new Date().toISOString();audit(q.user.id,"create","mill_daily_record",record.id,{mill:mill.name,sales,expenses});save();r.status(201).json(record)});
 const collections=["people","departments","tasks","transactions","farms","mills","shops","vehicles","properties","approvals","stock","suppliers","meetings"];
+app.delete("/api/mills/:id/records/:recordId",auth,async(q,r)=>{const mill=db.mills.find(x=>x.id===q.params.id);if(!mill)return r.status(404).json({error:"Maize mill not found."});const records=Array.isArray(mill.records)?mill.records:[];const i=records.findIndex(x=>x.id===q.params.recordId);if(i<0)return r.status(404).json({error:"Daily record not found."});const [record]=records.splice(i,1);mill.updatedAt=new Date().toISOString();audit(q.user.id,"delete","mill_daily_record",record.id,{mill:mill.name,recordedBy:record.recordedBy||"Unknown"});try{await save();r.json({ok:true})}catch(e){console.error("Mill record deletion failed:",e.message);r.status(500).json({error:"Daily record could not be deleted. Please retry."})}});
 // All authenticated members can contribute to and update shared company records.
-// Deletion and account administration remain restricted to administrators.
+// Any signed-in member may remove a mistakenly entered shared record; deletions are audit-logged.
 collections.forEach(c=>{
  app.post("/api/"+c,auth,async(q,r)=>{
   let item={...q.body,id:id(),createdAt:new Date().toISOString(),createdBy:q.user.id,updatedAt:new Date().toISOString(),updatedBy:q.user.id};
@@ -95,7 +96,7 @@ collections.forEach(c=>{
   audit(q.user.id,"update",c,x.id);
   try{await save();r.json(x)}catch(e){console.error("Record update failed:",e.message);r.status(500).json({error:"Record could not be updated. Please retry."})}
  });
- app.delete("/api/"+c+"/:id",auth,admin,async(q,r)=>{
+ app.delete("/api/"+c+"/:id",auth,async(q,r)=>{
   const i=db[c].findIndex(v=>v.id===q.params.id);
   if(i<0)return r.status(404).json({error:"Record not found."});
   const [x]=db[c].splice(i,1);audit(q.user.id,"delete",c,x.id);
