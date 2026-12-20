@@ -20,8 +20,16 @@ app.use((req,res,next)=>{
  };
  next();
 });
+function resetOperationalRecordsOnce(){
+ const version=1;
+ if(Number(db.settings?.dataResetVersion||0)>=version)return false;
+ const preservedUsers=db.users;
+ const preservedSettings={...(db.settings||{}),dataResetVersion:version};
+ db={...blank(),users:preservedUsers,settings:preservedSettings};
+ return true;
+}
 async function initDatabase(){
- if(!process.env.DATABASE_URL){console.warn("DATABASE_URL missing: temporary in-memory test mode; records will not survive restarts.");return;}
+ if(!process.env.DATABASE_URL){resetOperationalRecordsOnce();console.warn("DATABASE_URL missing: temporary in-memory test mode; records will not survive restarts.");return;}
  pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==="true"?{rejectUnauthorized:false}:undefined,max:5,idleTimeoutMillis:30000,connectionTimeoutMillis:10000});
  await pool.query("SELECT 1");
  await pool.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
@@ -30,6 +38,11 @@ async function initDatabase(){
  const result=await pool.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
  if(result.rows.length) db=result.rows[0].payload;
  else await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(blank())]);
+ if(resetOperationalRecordsOnce()){
+  await pool.query(`DELETE FROM ${SCHEMA}.messages`);
+  await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload,updated_at) VALUES (1,$1::jsonb,NOW()) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload,updated_at=NOW()`,[JSON.stringify(db)]);
+  console.log("One-time family records reset completed; registered accounts preserved.");
+ }
  console.log("PostgreSQL connected; dedicated schema ready.");
 }
 const id=()=>crypto.randomBytes(12).toString("hex"),hash=(p,s)=>crypto.scryptSync(String(p),s,64).toString("hex");
