@@ -39,7 +39,6 @@ async function initDatabase(){
  if(result.rows.length) db=result.rows[0].payload;
  else await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(blank())]);
  if(resetOperationalRecordsOnce()){
-  await pool.query(`DELETE FROM ${SCHEMA}.messages`);
   await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload,updated_at) VALUES (1,$1::jsonb,NOW()) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload,updated_at=NOW()`,[JSON.stringify(db)]);
   console.log("One-time family records reset completed; registered accounts preserved.");
  }
