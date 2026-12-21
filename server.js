@@ -40,54 +40,58 @@ async function initDatabase(){
   await p.query(`CREATE TABLE IF NOT EXISTS ${SCHEMA}.app_state (id integer PRIMARY KEY CHECK (id=1), payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT NOW())`);
   await p.query(`CREATE TABLE IF NOT EXISTS ${SCHEMA}.messages (id bigserial PRIMARY KEY, sender_id text NOT NULL, recipient_id text, room text NOT NULL DEFAULT 'family', body text NOT NULL, created_at timestamptz NOT NULL DEFAULT NOW())`);
  };
- if(!sourceUrl&&!targetUrl){
+ if(!targetUrl&&!sourceUrl){
   resetOperationalRecordsOnce();
   console.warn("No persistent database URL configured: temporary in-memory mode.");
   return;
  }
- if(!sourceUrl){
-  pool=makePool(targetUrl);
-  await prepare(pool);
-  const result=await pool.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
-  if(result.rows.length) db=result.rows[0].payload;
-  else await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(blank())]);
-  console.log("Neon PostgreSQL connected; dedicated schema ready.");
-  return;
+ let source=null, sourcePayload=null, sourceAvailable=false;
+ if(sourceUrl){
+  source=makePool(sourceUrl);
+  try{
+   await prepare(source);
+   const sr=await source.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
+   sourcePayload=sr.rows[0]?.payload||null;
+   sourceAvailable=true;
+  }catch(e){
+   console.error("Previous database unavailable; attempting Neon recovery:",e.message);
+   await source.end().catch(()=>{});
+   source=null;
+  }
  }
- const source=makePool(sourceUrl);
- await prepare(source);
- const sourceState=await source.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
  if(!targetUrl){
+  if(!sourceAvailable)throw new Error("Existing database unavailable and no Neon recovery database is configured.");
   pool=source;
-  if(sourceState.rows.length) db=sourceState.rows[0].payload;
+  if(sourcePayload)db=sourcePayload;
   else await source.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(blank())]);
-  console.log("Existing PostgreSQL connected; no migration target configured.");
+  console.log("Existing PostgreSQL connected.");
   return;
  }
  const target=makePool(targetUrl);
  try{
   await prepare(target);
-  const targetState=await target.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
-  if(targetState.rows.length){
-   db=targetState.rows[0].payload;
-  }else if(sourceState.rows.length){
-   db=sourceState.rows[0].payload;
+  const tr=await target.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
+  if(tr.rows.length){
+   db=tr.rows[0].payload;
+  }else if(sourceAvailable&&sourcePayload){
+   db=sourcePayload;
    await target.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(db)]);
   }else{
    db=blank();
    await target.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(db)]);
   }
-  const oldMessages=await source.query(`SELECT id,sender_id,recipient_id,room,body,created_at FROM ${SCHEMA}.messages ORDER BY id`);
-  for(const m of oldMessages.rows){
-   await target.query(`INSERT INTO ${SCHEMA}.messages (id,sender_id,recipient_id,room,body,created_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,[m.id,m.sender_id,m.recipient_id,m.room,m.body,m.created_at]);
+  if(sourceAvailable){
+   const oldMessages=await source.query(`SELECT id,sender_id,recipient_id,room,body,created_at FROM ${SCHEMA}.messages ORDER BY id`);
+   for(const m of oldMessages.rows){
+    await target.query(`INSERT INTO ${SCHEMA}.messages (id,sender_id,recipient_id,room,body,created_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,[m.id,m.sender_id,m.recipient_id,m.room,m.body,m.created_at]);
+   }
+   await source.end();
   }
-  await target.query(`SELECT setval(pg_get_serial_sequence('${SCHEMA}.messages','id'),COALESCE(MAX(id),1),COUNT(*)>0) FROM ${SCHEMA}.messages`);
   pool=target;
-  await source.end();
-  console.log("Existing family data migrated to Neon; Neon is now the active database.");
+  console.log(sourceAvailable?"Existing family records migrated to Neon; Neon is active.":"Neon database recovered and active; previous database was unavailable.");
  }catch(err){
   await target.end().catch(()=>{});
-  await source.end().catch(()=>{});
+  if(source)await source.end().catch(()=>{});
   throw err;
  }
 }
