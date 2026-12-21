@@ -77,9 +77,10 @@ async function initDatabase(){
    db=blank();
    await target.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(db)]);
   }
-  await target.query(`INSERT INTO ${SCHEMA}.messages (id,sender_id,recipient_id,room,body,created_at)
-   SELECT id,sender_id,recipient_id,room,body,created_at FROM ${SCHEMA}.messages
-   ON CONFLICT (id) DO NOTHING`.replace("FROM ${SCHEMA}.messages","FROM ${SCHEMA}.messages"));
+  const oldMessages=await source.query(`SELECT id,sender_id,recipient_id,room,body,created_at FROM ${SCHEMA}.messages ORDER BY id`);
+  for(const m of oldMessages.rows){
+   await target.query(`INSERT INTO ${SCHEMA}.messages (id,sender_id,recipient_id,room,body,created_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,[m.id,m.sender_id,m.recipient_id,m.room,m.body,m.created_at]);
+  }
   await target.query(`SELECT setval(pg_get_serial_sequence('${SCHEMA}.messages','id'),COALESCE(MAX(id),1),COUNT(*)>0) FROM ${SCHEMA}.messages`);
   pool=target;
   await source.end();
