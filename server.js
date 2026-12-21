@@ -31,20 +31,64 @@ function resetOperationalRecordsOnce(){
  return true;
 }
 async function initDatabase(){
- if(!process.env.DATABASE_URL){resetOperationalRecordsOnce();console.warn("DATABASE_URL missing: temporary in-memory test mode; records will not survive restarts.");return;}
- pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==="true"?{rejectUnauthorized:false}:undefined,max:5,idleTimeoutMillis:30000,connectionTimeoutMillis:10000});
- await pool.query("SELECT 1");
- await pool.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
- await pool.query(`CREATE TABLE IF NOT EXISTS ${SCHEMA}.app_state (id integer PRIMARY KEY CHECK (id=1), payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT NOW())`);
- await pool.query(`CREATE TABLE IF NOT EXISTS ${SCHEMA}.messages (id bigserial PRIMARY KEY, sender_id text NOT NULL, recipient_id text, room text NOT NULL DEFAULT 'family', body text NOT NULL, created_at timestamptz NOT NULL DEFAULT NOW())`);
- const result=await pool.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
- if(result.rows.length) db=result.rows[0].payload;
- else await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(blank())]);
- if(resetOperationalRecordsOnce()){
-  await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload,updated_at) VALUES (1,$1::jsonb,NOW()) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload,updated_at=NOW()`,[JSON.stringify(db)]);
-  console.log("One-time family records reset completed; registered accounts preserved.");
+ const sourceUrl=process.env.DATABASE_URL;
+ const targetUrl=process.env.NEON_DATABASE_URL;
+ const makePool=url=>new Pool({connectionString:url,ssl:process.env.DATABASE_SSL==="true"?{rejectUnauthorized:false}:undefined,max:5,idleTimeoutMillis:30000,connectionTimeoutMillis:10000});
+ const prepare=async p=>{
+  await p.query("SELECT 1");
+  await p.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
+  await p.query(`CREATE TABLE IF NOT EXISTS ${SCHEMA}.app_state (id integer PRIMARY KEY CHECK (id=1), payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT NOW())`);
+  await p.query(`CREATE TABLE IF NOT EXISTS ${SCHEMA}.messages (id bigserial PRIMARY KEY, sender_id text NOT NULL, recipient_id text, room text NOT NULL DEFAULT 'family', body text NOT NULL, created_at timestamptz NOT NULL DEFAULT NOW())`);
+ };
+ if(!sourceUrl&&!targetUrl){
+  resetOperationalRecordsOnce();
+  console.warn("No persistent database URL configured: temporary in-memory mode.");
+  return;
  }
- console.log("PostgreSQL connected; dedicated schema ready.");
+ if(!sourceUrl){
+  pool=makePool(targetUrl);
+  await prepare(pool);
+  const result=await pool.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
+  if(result.rows.length) db=result.rows[0].payload;
+  else await pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(blank())]);
+  console.log("Neon PostgreSQL connected; dedicated schema ready.");
+  return;
+ }
+ const source=makePool(sourceUrl);
+ await prepare(source);
+ const sourceState=await source.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
+ if(!targetUrl){
+  pool=source;
+  if(sourceState.rows.length) db=sourceState.rows[0].payload;
+  else await source.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(blank())]);
+  console.log("Existing PostgreSQL connected; no migration target configured.");
+  return;
+ }
+ const target=makePool(targetUrl);
+ try{
+  await prepare(target);
+  const targetState=await target.query(`SELECT payload FROM ${SCHEMA}.app_state WHERE id=1`);
+  if(targetState.rows.length){
+   db=targetState.rows[0].payload;
+  }else if(sourceState.rows.length){
+   db=sourceState.rows[0].payload;
+   await target.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(db)]);
+  }else{
+   db=blank();
+   await target.query(`INSERT INTO ${SCHEMA}.app_state (id,payload) VALUES (1,$1::jsonb)`,[JSON.stringify(db)]);
+  }
+  await target.query(`INSERT INTO ${SCHEMA}.messages (id,sender_id,recipient_id,room,body,created_at)
+   SELECT id,sender_id,recipient_id,room,body,created_at FROM ${SCHEMA}.messages
+   ON CONFLICT (id) DO NOTHING`.replace("FROM ${SCHEMA}.messages","FROM ${SCHEMA}.messages"));
+  await target.query(`SELECT setval(pg_get_serial_sequence('${SCHEMA}.messages','id'),COALESCE(MAX(id),1),COUNT(*)>0) FROM ${SCHEMA}.messages`);
+  pool=target;
+  await source.end();
+  console.log("Existing family data migrated to Neon; Neon is now the active database.");
+ }catch(err){
+  await target.end().catch(()=>{});
+  await source.end().catch(()=>{});
+  throw err;
+ }
 }
 const id=()=>crypto.randomBytes(12).toString("hex"),hash=(p,s)=>crypto.scryptSync(String(p),s,64).toString("hex");
 const safe=u=>({id:u.id,name:u.name,username:u.username,role:u.role,department:u.department,active:u.active});
