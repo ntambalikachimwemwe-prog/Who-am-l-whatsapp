@@ -7,7 +7,7 @@ Node.js 18+, then run npm install and npm start. Open http://localhost:10000.
 
 On first launch, create the owner account with a strong password of at least 10 characters. The owner can create additional user logins and register family members and staff.
 
-## Important hosting limitation
-This initial hosted MVP stores records in a JSON file on the web service filesystem. Render web-service filesystems are ephemeral unless a persistent disk is configured. Do not enter confidential or financially critical live records until persistent storage, automated backups, access-control hardening, TLS, security review and a managed database are configured. Export backups regularly during the pilot.
+## Hosted data storage
+The hosted Family Business OS is configured to use PostgreSQL/Neon when `NEON_DATABASE_URL` is provided. The application stores its shared business state in the `family_business_os.app_state` table and communication messages in `family_business_os.messages`. Keep automated database backups enabled and periodically test a restore. Do not treat a successful service deployment alone as proof that member sign-in and record access have been verified.
 
 This operational starter is not a substitute for audited accounts, employment contracts, legal advice or statutory payroll compliance.
