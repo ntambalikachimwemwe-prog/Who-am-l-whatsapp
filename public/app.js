@@ -61,3 +61,4 @@ function closeModal(){
  document.body.classList.remove("modal-open");
  $("recordForm").reset?.();
 }$("closeModal").onclick=closeModal;$("modal").addEventListener("click",e=>{if(e.target===$("modal"))closeModal()});init();
+// Deployment refresh: publish the latest family inventory daily profit/loss update.
