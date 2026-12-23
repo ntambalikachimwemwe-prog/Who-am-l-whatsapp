@@ -2,7 +2,7 @@ const express=require("express"),fs=require("fs"),path=require("path"),crypto=re
 const app=express();const server=http.createServer(app);const {Server}=require("socket.io");const io=new Server(server,{cors:{origin:true,credentials:true},maxHttpBufferSize:1e6});app.use(express.json({limit:"2mb"}));app.use(express.static(path.join(__dirname,"public")));
 const {Pool}=require("pg");
 const SCHEMA="family_business_os";
-const blank=()=>({users:[],people:[],departments:[],tasks:[],transactions:[],farms:[],mills:[],shops:[],vehicles:[],properties:[],approvals:[],stock:[],suppliers:[],meetings:[],settings:{businessName:"Family Business Group",currency:"MWK"},audit:[]});
+const blank=()=>({users:[],people:[],departments:[],tasks:[],transactions:[],farms:[],livestock:[],farmLabour:[],permanentAllowances:[],mills:[],shops:[],vehicles:[],properties:[],approvals:[],stock:[],suppliers:[],meetings:[],settings:{businessName:"Family Business Group",currency:"MWK"},audit:[]});
 let db=blank(), pool=null, dbWrite=Promise.resolve();
 function save(){
  if(!pool) return Promise.resolve();
@@ -123,10 +123,10 @@ app.post("/api/role-request",auth,(q,r)=>{const requestedRole=String(q.body.role
 app.post("/api/login",(q,r)=>{const u=db.users.find(x=>x.username===String(q.body.username||"").toLowerCase()&&x.active);if(!u||hash(q.body.password||"",u.salt)!==u.passwordHash)return r.status(401).json({error:"Incorrect username or password."});const token=createSession(u);r.json({token,user:safe(u)})});
 app.post("/api/logout",auth,(q,r)=>{const token=(q.headers.authorization||"").replace(/^Bearer\s+/i,"");q.user.sessions=(q.user.sessions||[]).filter(s=>s.token!==token);save();r.json({ok:true})});
 app.get("/api/me",auth,(q,r)=>r.json({user:safe(q.user)}));
-app.get("/api/data",auth,(q,r)=>{const {users,...raw}=db;const data={...raw};data.audit=(data.audit||[]).map(entry=>({...entry,actorName:users.find(u=>u.id===entry.actor)?.name||"Former member"}));r.json({...data,users:users.map(safe),me:safe(q.user)})});
+app.get("/api/data",auth,(q,r)=>{for(const k of ["livestock","farmLabour","permanentAllowances"])if(!Array.isArray(db[k]))db[k]=[];const {users,...raw}=db;const data={...raw};data.audit=(data.audit||[]).map(entry=>({...entry,actorName:users.find(u=>u.id===entry.actor)?.name||"Former member"}));r.json({...data,users:users.map(safe),me:safe(q.user)})});
 app.patch("/api/settings",auth,admin,(q,r)=>{db.settings={...db.settings,...q.body};audit(q.user.id,"update","settings","main");r.json(db.settings)});
 app.post("/api/mills/:id/records",auth,(q,r)=>{const mill=db.mills.find(x=>x.id===q.params.id);if(!mill)return r.status(404).json({error:"Maize mill not found."});const sales=Number(q.body.sales||0),expenses=Number(q.body.expenses||0);if(!Number.isFinite(sales)||!Number.isFinite(expenses)||sales<0||expenses<0||(!sales&&!expenses))return r.status(400).json({error:"Enter a sales or expense amount greater than zero."});const record={id:id(),date:new Date().toISOString().slice(0,10),recordedAt:new Date().toISOString(),sales,expenses,note:String(q.body.note||"").slice(0,500),recordedBy:q.user.name,createdBy:q.user.id};mill.records=Array.isArray(mill.records)?mill.records:[];mill.records.unshift(record);mill.updatedAt=new Date().toISOString();audit(q.user.id,"create","mill_daily_record",record.id,{mill:mill.name,sales,expenses});save();r.status(201).json(record)});
-const collections=["people","departments","tasks","transactions","farms","mills","shops","vehicles","properties","approvals","stock","suppliers","meetings"];
+const collections=["people","departments","tasks","transactions","farms","livestock","farmLabour","permanentAllowances","mills","shops","vehicles","properties","approvals","stock","suppliers","meetings"];
 app.delete("/api/mills/:id/records/:recordId",auth,async(q,r)=>{const mill=db.mills.find(x=>x.id===q.params.id);if(!mill)return r.status(404).json({error:"Maize mill not found."});const records=Array.isArray(mill.records)?mill.records:[];const i=records.findIndex(x=>x.id===q.params.recordId);if(i<0)return r.status(404).json({error:"Daily record not found."});const [record]=records.splice(i,1);mill.updatedAt=new Date().toISOString();audit(q.user.id,"delete","mill_daily_record",record.id,{mill:mill.name,recordedBy:record.recordedBy||"Unknown"});try{await save();r.json({ok:true})}catch(e){console.error("Mill record deletion failed:",e.message);r.status(500).json({error:"Daily record could not be deleted. Please retry."})}});
 // All authenticated members can contribute to and update shared company records.
 // Any signed-in member may remove a mistakenly entered shared record; deletions are audit-logged.
@@ -135,7 +135,7 @@ collections.forEach(c=>{
   let item={...q.body,id:id(),createdAt:new Date().toISOString(),createdBy:q.user.id,updatedAt:new Date().toISOString(),updatedBy:q.user.id};
   if(c==="transactions")item.status=item.status||"recorded";
   if(c==="approvals")item.status=item.status||"pending";
-  db[c].unshift(item);
+  if(!Array.isArray(db[c]))db[c]=[];db[c].unshift(item);
   audit(q.user.id,"create",c,item.id);
   try{await save();r.status(201).json(item)}catch(e){console.error("Record save failed:",e.message);r.status(500).json({error:"Record could not be saved. Please retry."})}
  });
