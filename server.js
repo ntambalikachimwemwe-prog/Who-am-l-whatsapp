@@ -11,17 +11,6 @@ function save(){
  dbWrite=dbWrite.catch(()=>{}).then(()=>pool.query(`INSERT INTO ${SCHEMA}.app_state (id,payload,updated_at) VALUES (1,$1::jsonb,NOW()) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload,updated_at=NOW()`,[snapshot]));
  return dbWrite;
 }
-app.use((req,res,next)=>{
- const sendJson=res.json.bind(res);
- res.json=(body)=>{
-  dbWrite.then(()=>sendJson(body)).catch(err=>{
-   console.error("Database write failed:",err.message);
-   if(!res.headersSent) res.status(500).end("Database write failed. Please retry.");
-  });
-  return res;
- };
- next();
-});
 function resetOperationalRecordsOnce(){
  const version=1;
  if(Number(db.settings?.dataResetVersion||0)>=version)return false;
@@ -120,7 +109,7 @@ app.post("/api/setup",(q,r)=>{if(db.users.length)return r.status(409).json({erro
 app.post("/api/register",(q,r)=>{if(db.users.length===0)return r.status(403).json({error:"The owner must complete initial setup before members can register."});const {name,username,password,department,phone}=q.body;if(!name||!username||!password||password.length<10)return r.status(400).json({error:"Enter your name, username and a password of at least 10 characters."});const uname=String(username).trim().toLowerCase();if(!/^[a-z0-9._-]{3,30}$/.test(uname))return r.status(400).json({error:"Username must be 3–30 characters: letters, numbers, dots, underscores or hyphens."});if(db.users.some(u=>u.username===uname))return r.status(409).json({error:"That username is already registered."});const salt=crypto.randomBytes(16).toString("hex"),u={id:id(),name:String(name).trim(),username:uname,salt,passwordHash:hash(password,salt),role:"employee",department:String(department||"").trim(),active:true,createdAt:new Date().toISOString()};db.users.push(u);db.people.unshift({id:id(),userId:u.id,name:u.name,position:"Pending assignment",department:u.department,phone:String(phone||""),status:"Active",duties:"Awaiting manager assignment",createdAt:new Date().toISOString()});audit(u.id,"self_register","user",u.id);const token=createSession(u);save();r.status(201).json({token,user:safe(u)})});
 app.patch("/api/profile",auth,(q,r)=>{const allowed=["name","department","phone"];const p=db.people.find(x=>x.userId===q.user.id);if(!p)return r.status(404).json({error:"Your staff profile has not been created."});if(q.body.name){q.user.name=String(q.body.name).trim();p.name=q.user.name;}if(q.body.department!==undefined){q.user.department=String(q.body.department).trim();p.department=q.user.department;}if(q.body.phone!==undefined)p.phone=String(q.body.phone).trim();audit(q.user.id,"update","profile",p.id);save();r.json({user:safe(q.user),profile:p})});
 app.post("/api/role-request",auth,(q,r)=>{const requestedRole=String(q.body.role||"").trim();if(!requestedRole||requestedRole===q.user.role)return r.status(400).json({error:"Choose a different position to request."});const req={id:id(),requester:q.user.name,requesterId:q.user.id,department:q.user.department,purpose:"Request to change position/role to "+requestedRole,category:"Role change",requestedRole,status:"Pending",createdAt:new Date().toISOString()};db.approvals.unshift(req);audit(q.user.id,"request_role_change","approvals",req.id);save();r.status(201).json(req)});
-app.post("/api/login",(q,r)=>{const u=db.users.find(x=>x.username===String(q.body.username||"").toLowerCase()&&x.active);if(!u||hash(q.body.password||"",u.salt)!==u.passwordHash)return r.status(401).json({error:"Incorrect username or password."});const token=createSession(u);r.json({token,user:safe(u)})});
+app.post("/api/login",async(q,r)=>{const u=db.users.find(x=>x.username===String(q.body.username||"").toLowerCase()&&x.active);if(!u||hash(q.body.password||"",u.salt)!==u.passwordHash)return r.status(401).json({error:"Incorrect username or password."});const token=createSession(u);try{await save();r.json({token,user:safe(u)})}catch(e){console.error("Login session save failed:",e.message);r.status(503).json({error:"Sign-in is temporarily unavailable because the database could not save your session. Your business records have not been deleted. Please try again shortly."})}});
 app.post("/api/logout",auth,(q,r)=>{const token=(q.headers.authorization||"").replace(/^Bearer\s+/i,"");q.user.sessions=(q.user.sessions||[]).filter(s=>s.token!==token);save();r.json({ok:true})});
 app.get("/api/me",auth,(q,r)=>r.json({user:safe(q.user)}));
 app.get("/api/data",auth,(q,r)=>{const {users,...raw}=db;const data={...raw};data.audit=(data.audit||[]).map(entry=>({...entry,actorName:users.find(u=>u.id===entry.actor)?.name||"Former member"}));r.json({...data,users:users.map(safe),me:safe(q.user)})});
