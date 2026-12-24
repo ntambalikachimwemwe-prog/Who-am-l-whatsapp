@@ -1,4 +1,5 @@
 name: Build Ntambalika Family Business APK
+# Build toolchain uses Java 21 for current Android Gradle requirements.
 
 on:
   push:
