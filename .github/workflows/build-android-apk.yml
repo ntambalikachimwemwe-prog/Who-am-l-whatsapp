@@ -25,7 +25,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Install Capacitor Android tooling
         run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
