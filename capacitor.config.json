@@ -1,0 +1,10 @@
+{
+  "appId": "mw.ntambalika.familybusiness",
+  "appName": "Ntambalika Family Business",
+  "webDir": "public",
+  "server": {
+    "url": "https://family-business-portal-new.onrender.com",
+    "cleartext": false,
+    "androidScheme": "https"
+  }
+}
